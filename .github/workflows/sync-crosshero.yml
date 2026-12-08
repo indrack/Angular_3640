@@ -71,7 +71,7 @@ jobs:
           fi
 
           echo "🚀 Ejecutando extractor para semana: $TARGET_WEEK con flag: $PUBLISH_FLAG"
-          python3 scripts/sync_crosshero.py --target-week "$TARGET_WEEK" $PUBLISH_FLAG
+          python3 -u scripts/sync_crosshero.py --target-week "$TARGET_WEEK" $PUBLISH_FLAG
 
       - name: 💾 Guardar Respaldo Offline wods.data.ts en el Repositorio
         if: github.event.inputs.publish_to_firebase == 'true' || github.event_name == 'schedule'

@@ -290,7 +290,7 @@ def _decode_mime_header(value):
 
 
 def _extract_email_body(msg):
-    """Extrae el texto plano (o HTML limpio como respaldo) de un mensaje de correo."""
+    """Extrae el texto plano y HTML limpio de un mensaje de correo."""
     plain_parts = []
     html_parts = []
 
@@ -319,43 +319,52 @@ def _extract_email_body(msg):
             else:
                 plain_parts.append(text)
 
+    sections = []
     if plain_parts:
-        return "\n".join(plain_parts)
+        sections.append("\n".join(plain_parts))
     if html_parts:
         html = "\n".join(html_parts)
         html = re.sub(r'<(script|style)[^>]*>.*?</\1>', ' ', html, flags=re.IGNORECASE | re.DOTALL)
         text = re.sub(r'<[^>]+>', ' ', html)
-        return unescape(re.sub(r'\s+', ' ', text))
-    return ""
+        sections.append(unescape(re.sub(r'\s+', ' ', text)))
+    return "\n".join(sections)
 
 
 def extract_pin_from_text(subject, body):
     """
     Extrae el código PIN de 6 dígitos del asunto o cuerpo del correo de CrossHero.
+    Soporta formatos juntos ('051343'), en dos bloques ('051 343') o espaciados ('0 5 1   3 4 3').
     Evita falsos positivos de URLs o códigos de color.
     """
-    # 1. Buscar en el asunto primero (muchos correos OTP ponen el código ahí)
-    subj_match = re.search(r'\b(\d{6})\b', subject or "")
-    if subj_match:
-        return subj_match.group(1)
+    spaced_pin_re = r'(?<!\d)(\d[\s\-]{0,4}\d[\s\-]{0,4}\d[\s\-]{0,10}\d[\s\-]{0,4}\d[\s\-]{0,4}\d)(?!\d)'
 
-    # 2. Limpiar URLs del cuerpo para no capturar números dentro de links/tokens
-    cleaned = re.sub(r'https?://\S+', ' ', body or "")
+    def _digits_only(s):
+        return re.sub(r'\D', '', s)
+
+    # 1. Buscar en el asunto primero
+    subj_clean = (subject or "").replace('\xa0', ' ')
+    subj_match = re.search(spaced_pin_re, subj_clean)
+    if subj_match:
+        return _digits_only(subj_match.group(1))
+
+    # 2. Limpiar URLs y colores hex del cuerpo para no capturar números falsos
+    cleaned = (body or "").replace('\xa0', ' ')
+    cleaned = re.sub(r'https?://\S+', ' ', cleaned)
     cleaned = re.sub(r'#[0-9a-fA-F]{6}\b', ' ', cleaned)
 
     # 3. Priorizar un código de 6 dígitos cercano a palabras clave
     keyword_pattern = re.compile(
-        r'(?:c[oó]digo|code|pin|otp|acceso|verificaci[oó]n)[^\d]{0,40}\b(\d{6})\b',
+        r'(?:c[oó]digo|code|pin|otp|acceso|verificaci[oó]n)[^\d]{0,80}' + spaced_pin_re,
         re.IGNORECASE
     )
     kw_match = keyword_pattern.search(cleaned)
     if kw_match:
-        return kw_match.group(1)
+        return _digits_only(kw_match.group(1))
 
-    # 4. Fallback: cualquier número aislado de 6 dígitos en el cuerpo limpio
-    fallback_match = re.search(r'(?<!\d)(\d{6})(?!\d)', cleaned)
+    # 4. Fallback: cualquier secuencia de 6 dígitos (juntos o espaciados) en el cuerpo limpio
+    fallback_match = re.search(spaced_pin_re, cleaned)
     if fallback_match:
-        return fallback_match.group(1)
+        return _digits_only(fallback_match.group(1))
 
     return None
 
