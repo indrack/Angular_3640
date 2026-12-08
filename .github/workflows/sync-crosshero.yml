@@ -52,7 +52,8 @@ jobs:
       - name: 🤖 Ejecutar Agente Extractor de CrossHero
         env:
           CROSSHERO_EMAIL: ${{ secrets.CROSSHERO_EMAIL }}
-          CROSSHERO_PASSWORD: ${{ secrets.CROSSHERO_PASSWORD }}
+          IMAP_EMAIL: ${{ secrets.IMAP_EMAIL }}
+          IMAP_PASSWORD: ${{ secrets.IMAP_PASSWORD }}
           WOD_TV_ADMIN_EMAIL: ${{ secrets.WOD_TV_ADMIN_EMAIL }}
           WOD_TV_ADMIN_PASSWORD: ${{ secrets.WOD_TV_ADMIN_PASSWORD }}
           FIREBASE_DATABASE_URL: ${{ secrets.FIREBASE_DATABASE_URL || 'https://crosssfit--3640-tv-default-rtdb.firebaseio.com' }}

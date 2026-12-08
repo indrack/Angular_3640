@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
 Agente Extractor Autónomo de WODs desde CrossHero.
-Inicia sesión en CrossHero (usando password_mode=1 para evitar el PIN),
-extrae los WODs de los 7 días de la semana para Miraflores y Calacoto,
-fusiona los bloques si alguna sede está vacía, y opcionalmente publica a Firebase.
+Inicia sesión en CrossHero usando el flujo de código PIN (OTP) por correo,
+leyendo el PIN automáticamente vía IMAP (Gmail App Password) o de forma
+interactiva con --ask-pin. Extrae los WODs de los 7 días de la semana para
+Miraflores y Calacoto, fusiona los bloques si alguna sede está vacía, y
+opcionalmente publica a Firebase.
 
 Uso:
-  python3 scripts/sync_crosshero.py [--dry-run] [--publish] [--target-week current|next]
+  python3 scripts/sync_crosshero.py [--dry-run] [--publish] [--target-week current|next] [--ask-pin]
 """
 
 import os
@@ -17,6 +19,10 @@ import urllib.parse
 import re
 import json
 import time
+import imaplib
+import email as email_lib
+from email.header import decode_header
+from html import unescape
 
 try:
     from playwright.sync_api import sync_playwright
@@ -269,7 +275,325 @@ def extract_wod_from_page(page):
         print(f"   ⚠️ Advertencia al extraer texto de la página: {e}")
         return ""
 
-def run_sync(email, password, target_week="next", dry_run=True, publish_firebase=False, screenshots_dir="artifacts/screenshots"):
+def _decode_mime_header(value):
+    """Decodifica encabezados MIME (Subject, From) a texto UTF-8."""
+    if not value:
+        return ""
+    parts = decode_header(value)
+    decoded = []
+    for part, charset in parts:
+        if isinstance(part, bytes):
+            decoded.append(part.decode(charset or 'utf-8', errors='ignore'))
+        else:
+            decoded.append(str(part))
+    return "".join(decoded)
+
+
+def _extract_email_body(msg):
+    """Extrae el texto plano (o HTML limpio como respaldo) de un mensaje de correo."""
+    plain_parts = []
+    html_parts = []
+
+    if msg.is_multipart():
+        for part in msg.walk():
+            ctype = part.get_content_type()
+            disp = str(part.get("Content-Disposition") or "")
+            if "attachment" in disp.lower():
+                continue
+            payload = part.get_payload(decode=True)
+            if not payload:
+                continue
+            charset = part.get_content_charset() or 'utf-8'
+            text = payload.decode(charset, errors='ignore')
+            if ctype == "text/plain":
+                plain_parts.append(text)
+            elif ctype == "text/html":
+                html_parts.append(text)
+    else:
+        payload = msg.get_payload(decode=True)
+        if payload:
+            charset = msg.get_content_charset() or 'utf-8'
+            text = payload.decode(charset, errors='ignore')
+            if msg.get_content_type() == "text/html":
+                html_parts.append(text)
+            else:
+                plain_parts.append(text)
+
+    if plain_parts:
+        return "\n".join(plain_parts)
+    if html_parts:
+        html = "\n".join(html_parts)
+        html = re.sub(r'<(script|style)[^>]*>.*?</\1>', ' ', html, flags=re.IGNORECASE | re.DOTALL)
+        text = re.sub(r'<[^>]+>', ' ', html)
+        return unescape(re.sub(r'\s+', ' ', text))
+    return ""
+
+
+def extract_pin_from_text(subject, body):
+    """
+    Extrae el código PIN de 6 dígitos del asunto o cuerpo del correo de CrossHero.
+    Evita falsos positivos de URLs o códigos de color.
+    """
+    # 1. Buscar en el asunto primero (muchos correos OTP ponen el código ahí)
+    subj_match = re.search(r'\b(\d{6})\b', subject or "")
+    if subj_match:
+        return subj_match.group(1)
+
+    # 2. Limpiar URLs del cuerpo para no capturar números dentro de links/tokens
+    cleaned = re.sub(r'https?://\S+', ' ', body or "")
+    cleaned = re.sub(r'#[0-9a-fA-F]{6}\b', ' ', cleaned)
+
+    # 3. Priorizar un código de 6 dígitos cercano a palabras clave
+    keyword_pattern = re.compile(
+        r'(?:c[oó]digo|code|pin|otp|acceso|verificaci[oó]n)[^\d]{0,40}\b(\d{6})\b',
+        re.IGNORECASE
+    )
+    kw_match = keyword_pattern.search(cleaned)
+    if kw_match:
+        return kw_match.group(1)
+
+    # 4. Fallback: cualquier número aislado de 6 dígitos en el cuerpo limpio
+    fallback_match = re.search(r'(?<!\d)(\d{6})(?!\d)', cleaned)
+    if fallback_match:
+        return fallback_match.group(1)
+
+    return None
+
+
+def get_existing_imap_uids(imap_host, imap_port, imap_user, imap_password, folders=("INBOX",)):
+    """
+    Obtiene los UIDs actuales en las carpetas indicadas ANTES de solicitar el PIN,
+    para asegurar que solo leamos el correo recién generado por CrossHero.
+    """
+    existing = {}
+    mail = None
+    try:
+        mail = imaplib.IMAP4_SSL(imap_host, imap_port)
+        mail.login(imap_user, imap_password)
+        for folder in folders:
+            status, _ = mail.select(folder, readonly=True)
+            if status != "OK":
+                continue
+            status, data = mail.uid('search', None, 'ALL')
+            if status == "OK" and data and data[0]:
+                existing[folder] = set(data[0].split())
+            else:
+                existing[folder] = set()
+    except Exception as e:
+        print(f"   ❌ Error conectando a IMAP ({imap_host}:{imap_port}) como {imap_user}: {e}")
+        raise
+    finally:
+        if mail is not None:
+            try:
+                mail.logout()
+            except Exception:
+                pass
+    return existing
+
+
+def wait_for_crosshero_pin_imap(
+    imap_host,
+    imap_port,
+    imap_user,
+    imap_password,
+    existing_uids,
+    timeout_seconds=120,
+    poll_interval=4
+):
+    """
+    Espera a que llegue un nuevo correo de CrossHero vía IMAP y extrae el PIN de 6 dígitos.
+    Revisa INBOX y, si tarda, también [Gmail]/Spam.
+    """
+    print(f"📬 Esperando correo con PIN de CrossHero en {imap_user} (máx. {timeout_seconds}s)...")
+    start_time = time.time()
+    folders_to_check = list(existing_uids.keys()) or ["INBOX"]
+
+    while time.time() - start_time < timeout_seconds:
+        elapsed = int(time.time() - start_time)
+        mail = None
+        try:
+            mail = imaplib.IMAP4_SSL(imap_host, imap_port)
+            mail.login(imap_user, imap_password)
+
+            for folder in folders_to_check:
+                status, _ = mail.select(folder, readonly=True)
+                if status != "OK":
+                    continue
+                status, data = mail.uid('search', None, 'ALL')
+                if status != "OK" or not data or not data[0]:
+                    continue
+
+                current_uids = data[0].split()
+                known_uids = existing_uids.get(folder, set())
+                new_uids = [u for u in current_uids if u not in known_uids]
+
+                # Revisar primero los más recientes
+                for uid in reversed(new_uids):
+                    f_status, msg_data = mail.uid('fetch', uid, '(RFC822)')
+                    if f_status != "OK" or not msg_data or not msg_data[0]:
+                        continue
+                    raw_email = msg_data[0][1]
+                    if not isinstance(raw_email, bytes):
+                        continue
+
+                    msg = email_lib.message_from_bytes(raw_email)
+                    sender = _decode_mime_header(msg.get("From", ""))
+                    subject = _decode_mime_header(msg.get("Subject", ""))
+                    body = _extract_email_body(msg)
+
+                    combined_meta = f"{sender} {subject} {body[:300]}".lower()
+                    if "crosshero" in combined_meta:
+                        pin = extract_pin_from_text(subject, body)
+                        if pin:
+                            print(f"✅ PIN recibido desde '{sender}' (asunto: '{subject}') tras {elapsed}s.")
+                            return pin
+                        else:
+                            print(f"   ⚠️ Correo de CrossHero detectado ('{subject}'), pero no se encontró PIN de 6 dígitos.")
+        except Exception as e:
+            print(f"   ⚠️ Advertencia temporal en polling IMAP ({elapsed}s): {e}")
+        finally:
+            if mail is not None:
+                try:
+                    mail.logout()
+                except Exception:
+                    pass
+
+        time.sleep(poll_interval)
+
+    return None
+
+
+def login_crosshero_with_pin(
+    page,
+    email,
+    imap_user=None,
+    imap_password=None,
+    imap_host="imap.gmail.com",
+    imap_port=993,
+    ask_pin=False,
+    screenshots_dir="artifacts/screenshots"
+):
+    """
+    Ejecuta el flujo de inicio de sesión sin contraseña (PIN / OTP de 6 dígitos) en CrossHero.
+    """
+    existing_uids = {}
+    if not ask_pin:
+        if not imap_user or not imap_password:
+            raise ValueError(
+                "Faltan credenciales IMAP (IMAP_EMAIL / IMAP_PASSWORD) para leer el PIN automáticamente. "
+                "También puedes ejecutar localmente con --ask-pin."
+            )
+        print(f"🔌 Verificando conexión IMAP ({imap_host}) antes de solicitar el PIN...")
+        # Verificar INBOX y opcionalmente carpeta de Spam de Gmail
+        candidate_folders = ("INBOX", "[Gmail]/Spam") if "gmail" in imap_host.lower() else ("INBOX",)
+        existing_uids = get_existing_imap_uids(imap_host, imap_port, imap_user, imap_password, candidate_folders)
+        print(f"✅ Conexión IMAP lista (carpetas monitoreadas: {', '.join(existing_uids.keys())}).")
+
+    login_url = "https://crosshero.com/athletes/sign_in"
+    print(f"\n🔑 [1/3] Navegando a login con PIN en {login_url}...")
+    page.goto(login_url, wait_until="networkidle", timeout=30000)
+    dismiss_cookie_banners(page)
+
+    # Ingresar correo electrónico
+    email_input = page.locator('#lg-email-input, input[name="athlete[email]"], input[type="email"]')
+    if email_input.count() == 0:
+        page.screenshot(path=os.path.join(screenshots_dir, "01_login_no_email_input.png"))
+        raise RuntimeError("No se encontró el campo de correo electrónico en CrossHero.")
+
+    print(f"✍️ Ingresando correo: {email}")
+    email_input.first.fill(email)
+    page.wait_for_timeout(400)
+
+    # Verificar si hay reCAPTCHA visible antes de enviar
+    recaptcha = page.locator('.lg-recaptcha:visible, iframe[src*="recaptcha"]:visible')
+    if recaptcha.count() > 0:
+        page.screenshot(path=os.path.join(screenshots_dir, "01_login_captcha.png"))
+        raise RuntimeError("CrossHero mostró un CAPTCHA en el login. No es posible continuar automáticamente.")
+
+    print("🔘 Solicitando envío de código PIN ('Continuar')...")
+    submit_btn = page.locator('form[action*="request-otp"] button[type="submit"], button.lg-btn[type="submit"], button:has-text("Continuar")')
+    if submit_btn.count() > 0:
+        submit_btn.first.click()
+    else:
+        email_input.first.press("Enter")
+
+    page.wait_for_load_state("networkidle", timeout=30000)
+    page.wait_for_timeout(1500)
+    dismiss_cookie_banners(page)
+
+    otp_screen_path = os.path.join(screenshots_dir, "01a_otp_screen.png")
+    page.screenshot(path=otp_screen_path)
+    print(f"📸 Captura de pantalla OTP guardada en: {otp_screen_path}")
+
+    # Verificar que efectivamente aparecieron los campos de PIN (.otp-box o input de código)
+    otp_boxes = page.locator('.otp-box')
+    single_otp_input = page.locator('input[name*="otp"], input[name*="code"], input[autocomplete="one-time-code"]')
+
+    if otp_boxes.count() == 0 and single_otp_input.count() == 0:
+        raise RuntimeError(
+            f"No se detectaron campos para ingresar el PIN en {page.url}. "
+            f"Revisa la captura '{otp_screen_path}'."
+        )
+
+    # Obtener el PIN (vía consola o IMAP)
+    if ask_pin:
+        pin = input("\n🔢 Ingresa el PIN de 6 dígitos enviado a tu correo: ").strip()
+    else:
+        pin = wait_for_crosshero_pin_imap(
+            imap_host=imap_host,
+            imap_port=imap_port,
+            imap_user=imap_user,
+            imap_password=imap_password,
+            existing_uids=existing_uids,
+            timeout_seconds=120,
+            poll_interval=4
+        )
+
+    if not pin or not re.match(r'^\d{6}$', pin):
+        raise RuntimeError("No se obtuvo un PIN válido de 6 dígitos dentro del tiempo límite.")
+
+    print("✍️ Ingresando código PIN en CrossHero...")
+    if otp_boxes.count() >= 6:
+        for i, digit in enumerate(pin):
+            box = otp_boxes.nth(i)
+            box.click()
+            box.fill(digit)
+            page.wait_for_timeout(120)
+    elif single_otp_input.count() > 0:
+        single_otp_input.first.fill(pin)
+    else:
+        raise RuntimeError("No se pudo localizar el input de PIN para rellenar el código.")
+
+    page.wait_for_timeout(400)
+
+    # Enviar formulario de verificación de OTP (priorizando el form que contiene .otp-box)
+    verify_btn = page.locator(
+        'form:has(.otp-box) button[type="submit"], '
+        'form:has(input[name*="otp"]) button[type="submit"], '
+        'button.lg-btn[type="submit"]'
+    )
+    if verify_btn.count() > 0:
+        print("🔘 Confirmando PIN...")
+        verify_btn.first.click()
+    else:
+        page.keyboard.press("Enter")
+
+    page.wait_for_load_state("networkidle", timeout=30000)
+    page.wait_for_timeout(2000)
+
+
+def run_sync(
+    email,
+    target_week="next",
+    dry_run=True,
+    publish_firebase=False,
+    screenshots_dir="artifacts/screenshots",
+    imap_email=None,
+    imap_password=None,
+    imap_host="imap.gmail.com",
+    imap_port=993,
+    ask_pin=False
+):
     if not sync_playwright:
         print("❌ Error: Playwright no está instalado. Ejecuta: pip install playwright && playwright install chromium")
         sys.exit(1)
@@ -280,7 +604,7 @@ def run_sync(email, password, target_week="next", dry_run=True, publish_firebase
     print("=" * 65)
     print(f"🤖 INICIANDO AGENTE EXTRACTOR CROSSHERO -> WOD-3640-TV")
     print(f"📅 Semana objetivo: {target_week.upper()} ({target_dates[0]['iso_date']} al {target_dates[-1]['iso_date']})")
-    print(f"⚙️ Modo: {'[DRY-RUN / PRUEBAS]' if dry_run else '[PRODUCCIÓN]'}")
+    print(f"⚙️ Modo: {'[DRY-RUN / PRUEBAS]' if dry_run else '[PRODUCCIÓN]'} | Login: {'[PIN MANUAL]' if ask_pin else '[PIN IMAP AUTO]'}")
     print("=" * 65)
 
     weekly_result = {
@@ -311,38 +635,27 @@ def run_sync(email, password, target_week="next", dry_run=True, publish_firebase
         page = context.new_page()
 
         # -----------------------------------------------------------------
-        # PASO 1: LOGIN CON password_mode=1
+        # PASO 1: LOGIN CON CÓDIGO PIN (OTP)
         # -----------------------------------------------------------------
-        encoded_email = urllib.parse.quote(email)
-        login_url = f"https://crosshero.com/athletes/sign_in?athlete%5Bemail%5D={encoded_email}&password_mode=1"
-        print(f"\n🔑 [1/3] Navegando a login con contraseña directa...")
-        page.goto(login_url, wait_until="networkidle", timeout=30000)
-
-        # Verificar si hay campo de contraseña
-        pw_input = page.locator('input[type="password"]')
-        if pw_input.count() == 0:
-            print("⚠️ No se detectó input de contraseña directamente, intentando buscar botón 'Usar contraseña'...")
-            use_pw_btn = page.locator('text="Usar contraseña"')
-            if use_pw_btn.count() > 0:
-                use_pw_btn.click()
-                page.wait_for_timeout(1000)
-
-        # Rellenar credenciales
-        pw_input = page.locator('input[type="password"]')
-        if pw_input.count() > 0:
-            print("✍️ Rellenando contraseña...")
-            pw_input.first.fill(password)
-            page.wait_for_timeout(500)
-
-            print("🔘 Haciendo clic en 'Iniciar sesión'...")
-            submit_btn = page.locator('button:has-text("Iniciar sesión"), input[type="submit"][value="Iniciar sesión"]')
-            if submit_btn.count() > 0:
-                submit_btn.first.click()
-            else:
-                pw_input.first.press("Enter")
-
-            page.wait_for_load_state("networkidle", timeout=30000)
-            page.wait_for_timeout(2000)
+        try:
+            login_crosshero_with_pin(
+                page=page,
+                email=email,
+                imap_user=imap_email or email,
+                imap_password=imap_password,
+                imap_host=imap_host,
+                imap_port=imap_port,
+                ask_pin=ask_pin,
+                screenshots_dir=screenshots_dir
+            )
+        except Exception as e:
+            print(f"❌ Error en el flujo de login con PIN: {e}")
+            try:
+                page.screenshot(path=os.path.join(screenshots_dir, "01_login_result.png"))
+            except Exception:
+                pass
+            browser.close()
+            sys.exit(1)
 
         # Captura de pantalla del estado tras el login
         login_screenshot_path = os.path.join(screenshots_dir, "01_login_result.png")
@@ -351,12 +664,12 @@ def run_sync(email, password, target_week="next", dry_run=True, publish_firebase
 
         current_url = page.url
         print(f"📍 URL actual tras login: {current_url}")
-        if "sign_in" in current_url:
-            print("❌ El login no redirigió correctamente. Revisa la captura '01_login_result.png'.")
+        if "sign_in" in current_url or "/login/" in current_url:
+            print("❌ El login con PIN no redirigió correctamente. Revisa la captura '01_login_result.png'.")
             browser.close()
             sys.exit(1)
         else:
-            print("✅ Login exitoso verificado.")
+            print("✅ Login con PIN exitoso verificado.")
 
         # -----------------------------------------------------------------
         # PASO 2: EXTRAER DÍAS DE LA SEMANA (MIRAFLORES + CALACOTO FALLBACK)
@@ -523,8 +836,12 @@ def publish_to_wod_tv(weekly_result, admin_email, admin_password):
 
 def main():
     parser = argparse.ArgumentParser(description="Extractor de WODs de CrossHero para WOD-3640-TV")
-    parser.add_argument("--email", default=os.environ.get("CROSSHERO_EMAIL"))
-    parser.add_argument("--password", default=os.environ.get("CROSSHERO_PASSWORD"))
+    parser.add_argument("--email", default=os.environ.get("CROSSHERO_EMAIL"), help="Correo de la cuenta de CrossHero")
+    parser.add_argument("--imap-email", default=os.environ.get("IMAP_EMAIL"), help="Correo del buzón IMAP (si es distinto a CROSSHERO_EMAIL, ej. cuenta bot con reenvío)")
+    parser.add_argument("--imap-password", default=os.environ.get("IMAP_PASSWORD"), help="Contraseña de aplicación (App Password) del buzón IMAP")
+    parser.add_argument("--imap-host", default=os.environ.get("IMAP_HOST", "imap.gmail.com"), help="Servidor IMAP (default: imap.gmail.com)")
+    parser.add_argument("--imap-port", type=int, default=int(os.environ.get("IMAP_PORT", "993")), help="Puerto IMAP SSL (default: 993)")
+    parser.add_argument("--ask-pin", action="store_true", default=False, help="Modo manual local: pedir el PIN por consola en lugar de leerlo por IMAP")
     parser.add_argument("--admin-email", default=os.environ.get("WOD_TV_ADMIN_EMAIL"))
     parser.add_argument("--admin-password", default=os.environ.get("WOD_TV_ADMIN_PASSWORD"))
     parser.add_argument("--target-week", choices=["current", "next"], default="current")
@@ -535,19 +852,27 @@ def main():
 
     args = parser.parse_args()
 
-    if not args.email or not args.password:
-        print("❌ Error: Debes proporcionar correo y contraseña de CrossHero vía argumentos (--email, --password) o variables de entorno (CROSSHERO_EMAIL, CROSSHERO_PASSWORD).")
+    if not args.email:
+        print("❌ Error: Debes proporcionar el correo de CrossHero vía --email o variable de entorno CROSSHERO_EMAIL.")
+        sys.exit(1)
+
+    if not args.ask_pin and not args.imap_password:
+        print("❌ Error: Debes proporcionar IMAP_PASSWORD (App Password de Gmail) vía --imap-password o variable de entorno IMAP_PASSWORD, o bien usar --ask-pin para ingresarlo manualmente.")
         sys.exit(1)
 
     is_dry_run = not args.publish
 
     weekly_result = run_sync(
         email=args.email,
-        password=args.password,
         target_week=args.target_week,
         dry_run=is_dry_run,
         publish_firebase=args.publish,
-        screenshots_dir=args.screenshots_dir
+        screenshots_dir=args.screenshots_dir,
+        imap_email=args.imap_email or args.email,
+        imap_password=args.imap_password,
+        imap_host=args.imap_host,
+        imap_port=args.imap_port,
+        ask_pin=args.ask_pin
     )
 
     if args.publish or args.update_offline:
