@@ -44,18 +44,33 @@ SPANISH_DAY_ABBR = {
     6: 'Dom'
 }
 
-def get_target_week_dates(target_week="next"):
+BOLIVIA_TZ = datetime.timezone(datetime.timedelta(hours=-4))
+
+def resolve_target_week(target_week="auto", today=None):
+    """
+    Resuelve el modo 'auto' usando la fecha local de Bolivia (UTC-4):
+      - Domingo (weekday == 6): 'next' (semana entrante, Lunes a Domingo)
+      - Lunes u otro día (ej. cron retrasado a madrugada del Lunes): 'current' (semana en curso)
+    """
+    if target_week != "auto":
+        return target_week
+    if today is None:
+        today = datetime.datetime.now(BOLIVIA_TZ).date()
+    return "next" if today.weekday() == 6 else "current"
+
+def get_target_week_dates(target_week="next", today=None):
     """
     Calcula las 7 fechas (Lunes a Domingo) para la semana solicitada.
-    target_week: 'current' (semana actual) o 'next' (semana entrante).
-    Retorna lista de tuplas: (day_key, formatted_date_for_crosshero, iso_date)
-    Ejemplo formatted_date_for_crosshero: 'Lun 31/08/2026'
+    target_week: 'current' (semana actual), 'next' (semana entrante) o 'auto'.
+    Usa hora de Bolivia (UTC-4) para evitar saltos de semana por desfase UTC.
     """
-    today = datetime.date.today()
+    if today is None:
+        today = datetime.datetime.now(BOLIVIA_TZ).date()
+    effective_week = resolve_target_week(target_week, today=today)
     # today.weekday(): 0 = Lunes, 6 = Domingo
     current_monday = today - datetime.timedelta(days=today.weekday())
 
-    if target_week == "next":
+    if effective_week == "next":
         target_monday = current_monday + datetime.timedelta(days=7)
     else:
         target_monday = current_monday
@@ -608,11 +623,15 @@ def run_sync(
         sys.exit(1)
 
     os.makedirs(screenshots_dir, exist_ok=True)
-    target_dates = get_target_week_dates(target_week)
+    bolivia_today = datetime.datetime.now(BOLIVIA_TZ).date()
+    effective_week = resolve_target_week(target_week, today=bolivia_today)
+    target_dates = get_target_week_dates(effective_week, today=bolivia_today)
+    week_label = f"AUTO -> {effective_week.upper()}" if target_week == "auto" else effective_week.upper()
 
     print("=" * 65)
     print(f"🤖 INICIANDO AGENTE EXTRACTOR CROSSHERO -> WOD-3640-TV")
-    print(f"📅 Semana objetivo: {target_week.upper()} ({target_dates[0]['iso_date']} al {target_dates[-1]['iso_date']})")
+    print(f"🕒 Fecha Bolivia (UTC-4): {bolivia_today.strftime('%Y-%m-%d')} ({SPANISH_DAY_ABBR[bolivia_today.weekday()]})")
+    print(f"📅 Semana objetivo: {week_label} ({target_dates[0]['iso_date']} al {target_dates[-1]['iso_date']})")
     print(f"⚙️ Modo: {'[DRY-RUN / PRUEBAS]' if dry_run else '[PRODUCCIÓN]'} | Login: {'[PIN MANUAL]' if ask_pin else '[PIN IMAP AUTO]'}")
     print("=" * 65)
 
@@ -853,7 +872,7 @@ def main():
     parser.add_argument("--ask-pin", action="store_true", default=False, help="Modo manual local: pedir el PIN por consola en lugar de leerlo por IMAP")
     parser.add_argument("--admin-email", default=os.environ.get("WOD_TV_ADMIN_EMAIL"))
     parser.add_argument("--admin-password", default=os.environ.get("WOD_TV_ADMIN_PASSWORD"))
-    parser.add_argument("--target-week", choices=["current", "next"], default="current")
+    parser.add_argument("--target-week", choices=["auto", "current", "next"], default="auto")
     parser.add_argument("--dry-run", action="store_true", default=False, help="Solo extraer y guardar localmente sin publicar a Firebase")
     parser.add_argument("--publish", action="store_true", default=False, help="Publicar el resultado directamente a Firebase usando credenciales de WOD-TV")
     parser.add_argument("--update-offline", action="store_true", default=False, help="Actualizar archivo estático wods.data.ts")
@@ -884,6 +903,17 @@ def main():
         ask_pin=args.ask_pin
     )
 
+    # Protección anti-sobrescritura: si los 7 días salieron vacíos (DESCANSO), no pisar Firebase ni wods.data.ts
+    has_real_wods = any(
+        any(b.get('titulo') != 'DESCANSO' for b in blocks)
+        for blocks in weekly_result.values()
+    )
+    if not has_real_wods:
+        print("⚠️ ADVERTENCIA: No se extrajo ningún WOD real en los 7 días. Se omite la actualización de wods.data.ts y Firebase para no borrar la programación existente.")
+        if args.publish:
+            sys.exit(1)
+        return
+
     if args.publish or args.update_offline:
         update_offline_wods_file(weekly_result)
 
@@ -892,8 +922,11 @@ def main():
         admin_pass = args.admin_password or os.environ.get("WOD_TV_ADMIN_PASSWORD")
         if not admin_mail or not admin_pass:
             print("⚠️ No se proporcionaron las credenciales completas de Administrador de WOD-TV (WOD_TV_ADMIN_EMAIL, WOD_TV_ADMIN_PASSWORD). No se pudo publicar.")
+            sys.exit(1)
         else:
-            publish_to_wod_tv(weekly_result, admin_mail, admin_pass)
+            ok = publish_to_wod_tv(weekly_result, admin_mail, admin_pass)
+            if not ok:
+                sys.exit(1)
 
 if __name__ == '__main__':
     main()

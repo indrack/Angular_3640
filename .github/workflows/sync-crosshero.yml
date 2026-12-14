@@ -9,6 +9,7 @@ on:
         default: 'current'
         type: choice
         options:
+          - 'auto'
           - 'current'
           - 'next'
       publish_to_firebase:
@@ -58,9 +59,9 @@ jobs:
           WOD_TV_ADMIN_PASSWORD: ${{ secrets.WOD_TV_ADMIN_PASSWORD }}
           FIREBASE_DATABASE_URL: ${{ secrets.FIREBASE_DATABASE_URL || 'https://crosssfit--3640-tv-default-rtdb.firebaseio.com' }}
         run: |
-          # Si se ejecuta automáticamente por cron los domingos: publicar semana siguiente
+          # Si se ejecuta automáticamente por cron: modo 'auto' (Domingo hora Bolivia -> next; Lunes madrugada -> current)
           if [ "${{ github.event_name }}" = "schedule" ]; then
-            TARGET_WEEK="next"
+            TARGET_WEEK="auto"
             PUBLISH_FLAG="--publish"
           else
             TARGET_WEEK="${{ github.event.inputs.target_week || 'current' }}"
