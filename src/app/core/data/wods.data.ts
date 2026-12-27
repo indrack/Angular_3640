@@ -5,142 +5,149 @@ export const WODS_DATA: DayWods = {
     {
       titulo: 'Warmup',
       contenido: `*2 ROUNDS*
-8 Alternating Samson Lunges
-10 Glute Bridges
 10 Alternating Dead Bugs
-10 Air Squats
-5 Double Dumbbell Hang Power Cleans (light)
-25ft Dumbbell Walking Lunge (light, Different Hold Each Round)`
+10 Glute Bridges + :02 Squeeze
+8 Scap Push-Ups
+8 Double Dumbbell Romanian Deadlifts (Light)
+8 Double Dumbbell Floor Press`
+    },
+    {
+      titulo: 'Weightlifting (Bench Press)',
+      contenido: `Dumbbell Bench Press 5x10
+Use the same weight for each set.
+Rest 1 min between sets.
+Same heavy weight for all 5 sets.`
     },
     {
       titulo: 'Custom Metcon',
-      contenido: `3 rounds, 3 mins each, for max reps of:
-40 Air Squats
-20 Dumbbell Hang Power Cleans, 22.5/15
-max reps in remaining time Dumbbell Walking Lunges, 22.5/15 lbs, 25 ft
-*Rest 1 min*
--- then --
-In 4 mins, for max reps of:
-40 Air Squats
-20 Dumbbell Hang Power Cleans, 22.5/15
-max reps in remaining time Dumbbell Walking Lunges, 22.5/15, 25 ft`
-    },
-    {
-      titulo: 'Accesorio',
-      contenido: `Every 1 min for 10 mins, alternating between:
-12 Goblet Spanish Squats,  light db/kb
-Banded Hamstring Curl, 30 secs`
+      contenido: `*5 rounds for time of:*
+20 Sit-ups
+200 ft Dumbbell Front Rack Carry, 22.5/15`
     },
   ],
   lunes: [
     {
       titulo: 'Warmup',
       contenido: `*2 ROUNDS*
-5 Inchworms
-5 Scap Pull-Ups
-5 Kip Swings
-5 PVC Pass Throughs
-5 PVC Overhead Squats
-Into…
-BURGENER-STYLE WARM-UP (PVC or Empty Barbell)`
+10 Alternating Samson Lunges
+10 Glute Bridges
+10 Sit Ups
+5 Scap Pull Ups
+5 Kip Swings`
     },
     {
-      titulo: 'Weightlifting (Snatch)',
-      contenido: `Snatch 2-2-2-2-2-2-2-2-2-2
-Use the heaviest weight you can for each set.
-Rest as needed between sets.`
+      titulo: 'Gymnastics (Toes-to-Bar)',
+      contenido: `TEACHING PROGRESSION
+Scap Pull Ups
+Controlled Kip Swings
+Kip Swings w/ Active Press Down on Bar
+Kipping Knee Raises
+Kipping Leg Raises
+Toes to Bar or Workout Variation`
     },
     {
       titulo: 'Custom Metcon',
-      contenido: `*EMOM 12 MINUTES*
-1. 15/12 Cal Row
-2. Max Toes-to-bars
-3. Max Power Snatches, 60/42.5`
+      contenido: `*EMOM 24*
+1. 250/200 m Row
+2. Max reps Toes-to-bars
+3. 15  AbMat Sit-Ups
+4. Rest`
     },
   ],
   martes: [
     {
       titulo: 'Warmup',
-      contenido: `5 Samson Lunges + Reach (each side)
-5 Alternating Cossack Squats (each side)
-5 Alternating 90/90 Hip Switches (each side)
-100m Jog
-5 Air Squats
-5 Push-Ups`
+      contenido: `*2 ROUNDS*
+10 Air Squats
+8 Alternating Reverse Lunges w/ Overhead Reach
+5 Inchworms
+5 Front Squats (Empty Barbell)
+Then Into...
+BURGEnER-STYLE CLEAN WARM-UP (Empty Barbell / Coach Led)
+5 Clean Grip Deadlifts
+5 Down & Ups
+5 Elbows High & Outside
+5 Muscle Cleans
+5 High Hang Power Cleans
+5 Hang Power Cleans
+5 Strict Press
+5 Push Press`
     },
     {
-      titulo: 'Weightlifting (Back Squat)',
-      contenido: `12 Back Squats
-*Every 2 mins for 8 mins.*
-Start Light and Build to Moderate Weight`
+      titulo: 'Weightlifting (Clean and Jerk)',
+      contenido: `Power Clean, Push Jerk & Split Jerk Teaching (15min)
+Then into..
+Power Clean & Jerk 1x1
+Build to a Heavy 1-Rep Power Clean & Jerk*
+*Option for Push Jerk or Split Jerk
+ON A 15:00 RUNNING CLOCK...`
     },
     {
-      titulo: 'Custom Metcon (Rondas y Reps)',
-      contenido: `Complete as many rounds as possible in 20 mins of:
-20 Air Squats
-20 Push-ups
-20 Alternating Lunges
-400 m Run`
+      titulo: 'Custom Metcon (Reps)',
+      contenido: `*Teams of 2*
+As many reps as possible in 5 mins of:
+Power Clean & Jerk, 60/42.5
+split reps as needed.`
     },
   ],
   miercoles: [
     {
       titulo: 'Warmup',
-      contenido: `*2 ROUND*
-5 Inchworms
-10 Air Squats
-6 Alternating Lunges
-5 Strict Pull Ups or Ring Rows`
+      contenido: `*2 ROUNDS*
+10 Alternating Samson Lunges
+10 Alternating Knee Over Toe Rocks (5 each side)
+10 Air Squats (:02 Pause at Bottom)
+10 Arm Circles (5 Forward / 5 Backward)
+5 PVC Pass Throughs
+5 Good Mornings`
+    },
+    {
+      titulo: 'Weightlifting (Back Squat)',
+      contenido: `"DECEMBER MONTHLY CHALLENGE"
+*For time:*
+100 Back Squats, 60/43
+*Time cap: 12 mins*
+Repeat from 12/1/2026.`
     },
     {
       titulo: 'Custom Metcon',
-      contenido: `12 Days of Christmas
-*For time:*
-1 Thruster, 70/47.5
-2 Squat Cleans, 70/47.5
-3 Muscle-ups
-4 Burpees
-5 Deadlifts, 70/47.5
-6 Pull-ups
-7 V-ups
-8 Wall Balls, 30/20 lbs
-9 Box Jumps, 24/20 in
-10 Back Rack Lunges, 70/47.5
-11 Handstand Push-ups
-12 Toes to Bar
-Perform just as the "12 Days of Christmas" song is sung.
-Complete the 1st exercise, then the 2nd and 1st, then 3rd, 2nd and 1st, etc...until all the movements have been completed.`
+      contenido: `*For time:*
+21 Push-ups
+21 Strict Ring Dips
+21 Strict Pull-ups
+15 Push-ups
+15 Strict Ring Dips
+15 Strict Pull-ups
+9 Push-ups
+9 Strict Ring Dips
+9 Strict Pull-ups
+*Time cap: 15 mins*`
     },
   ],
   jueves: [
     {
       titulo: 'Warmup',
       contenido: `*2 ROUNDS*
-:30 Single Unders
-10 Alternating Dead Bugs
-8 Sit-Ups
-10 PVC Pass-Throughs
-Then into…
-1 ROUND (Empty Barbell)
-5 Clean-Grip Romanian Deadlifts
-5 High Hang Muscle Cleans
-5 Hang Muscle Cleans
-5 Hang Power Cleans`
-    },
-    {
-      titulo: 'Weightlifting (Hang Power Clean)',
-      contenido: `Hang Power Clean 3-3-3-3-3
-Use the heaviest weight you can for each set.
-Rest 1:30 between sets.`
+7 Banded Good Mornings
+7 Banded Straight-Arm Pulldowns
+6 Alternating Dumbbell Hang Snatches
+6 Alternating Dumbbell Snatches
+:20 Single Unders / Double Unders`
     },
     {
       titulo: 'Custom Metcon',
-      contenido: `*For time:*
-50-40-30-20-10-10-20-30-40-50
-Double Unders
-25-20-15-10-5-5-10-15-20-25
-Sit-ups
-*Time cap: 15 mins*`
+      contenido: `Complete as many rounds as possible in 27 mins of:
+12 Alternating Dumbbell Snatches, 32.5/22.5
+31 Double Unders
+12 Burpees`
+    },
+    {
+      titulo: 'Accesorio',
+      contenido: `*4 rounds for quality of:*
+15 Banded Good Mornings
+15 Hip Thrusts
+Superman Hold, 45 secs
+*Rest 1 min*`
     },
   ],
   viernes: [
@@ -153,26 +160,26 @@ Sit-ups
     {
       titulo: 'Warmup',
       contenido: `*2 ROUNDS*
-10 PVC Good Mornings
-10 Glute Bridges
-5 Inchworms to Push Up
-:20 Hollow Hold`
+10 Air Squats
+5 Inchworm Push-ups
+10 Banded Pull-Aparts
+10 Walking Lunges
+5 World’s Greatest Stretch (per side)`
     },
     {
       titulo: 'Custom Metcon',
-      contenido: `*Teams of 2*
-*For time:*
-1200m Run (partners split in 200m relays)
-75 Deadlifts,  85/57.5
-50 Strict Handstand Push-ups
-75 Deadlifts, 85/57.5
-1200m Run (partners split in 200m relays)
-Split all reps of each movement as needed.`
+      contenido: `*EMOM 32*
+1. 100 m Run
+2. 15 Wall Balls, 20/14 lbs
+3. max rep Row Calories
+4. Rest
+Complete in teams of 3-4; partners each start at different stations and rotate in order.`
     },
     {
       titulo: 'Accesorio',
-      contenido: `For quality:
-100 Barbell Curls, 20/15`
+      contenido: `Every 1 min for 8 mins, alternating between:
+15 Banded Pull Aparts
+12 Dumbbell Hammer Curls`
     },
   ],
 };
